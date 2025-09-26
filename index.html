@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>마우스로 글쓰기</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&family=Bagel+Fat+One&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ff: 'Noto Sans KR', sans-serif;
+    --fs: 28px;
+    --bg:#0f1116; --toolbar-bg:#161b22; --toolbar-fg:#e6e8eb;
+  }
+  html,body{height:100%}
+  body{
+    margin:0; height:100%;
+    background:var(--bg); color:#eee;
+    font-family:var(--ff);
+    overflow:hidden; position:relative;
+  }
+  .bar{
+    position:fixed; top:12px; left:12px; right:12px; z-index:10;
+    display:flex; gap:8px; padding:10px; border-radius:12px;
+    background:var(--toolbar-bg); box-shadow:0 6px 20px rgba(0,0,0,.25);
+  }
+  .bar input[type="text"]{
+    flex:1; padding:10px 12px; font-size:16px; border:none; border-radius:8px;
+    background:#0d1117; color:var(--toolbar-fg); outline:none;
+  }
+  .bar select, .bar input[type="range"], .bar button{
+    background:#0d1117; color:var(--toolbar-fg); border:none; border-radius:8px; padding:8px; font-size:16px;
+  }
+  .bar button:hover{ background:#394153 }
+  .word{
+    position:absolute; pointer-events:none; white-space:nowrap;
+    font-family:var(--ff); font-size:var(--fs);
+    will-change:transform,opacity,filter,left,top,bottom; z-index:1;
+  }
+  @keyframes drop{ to{ transform:translateY(var(--fall)); opacity:1; filter:blur(.3px);} }
+  .fall{ animation:drop 1.0s ease-in forwards; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <input id="textInput" type="text" placeholder="텍스트를 입력하세요" value="달콤한 색감이 물들어 조금씩">
+  <button id="apply">적용</button>
+  <button id="reset">Reset</button>
+
+  <select id="fontSel" title="Font">
+    <option value="'Noto Sans KR', sans-serif" selected>Noto Sans Korean</option>
+    <option value="'Bagel Fat One', cursive">Bagel Fat One</option>
+    <option value="'Chiron Sung HK', serif">Chiron Sung HK (fallback)</option>
+  </select>
+
+  <input id="fontSize" type="range" min="16" max="64" value="18" step="1" title="Size">
+</div>
+
+<script>
+const fontSel=document.getElementById('fontSel');
+const fontSize=document.getElementById('fontSize');
+document.documentElement.style.setProperty('--ff', fontSel.value);
+document.documentElement.style.setProperty('--fs', fontSize.value+'px');
+fontSel.onchange=()=>document.documentElement.style.setProperty('--ff', fontSel.value);
+fontSize.oninput=()=>document.documentElement.style.setProperty('--fs', fontSize.value+'px');
+
+let words=[]; let idx=0; let step=0;
+const textInput=document.getElementById('textInput');
+const applyBtn=document.getElementById('apply');
+const resetBtn=document.getElementById('reset');
+function setWordsFromInput(){ const t=textInput.value.trim(); words=t? t.split(/\s+/):[]; idx=0; }
+applyBtn.onclick=setWordsFromInput;
+textInput.addEventListener('keydown',e=>{ if(e.key==='Enter') setWordsFromInput(); });
+
+const randColor=()=>`hsl(${Math.floor(Math.random()*360)} 85% 60%)`;
+
+const RES=3;                        
+let COLS=Math.ceil(window.innerWidth/RES);
+let heightField=new Array(COLS).fill(0);   
+let reserveField=new Array(COLS).fill(0);  
+const FLOOR_GAP=8, GUTTER=2;               
+let SIGMA=12;                              
+let RADIUS=Math.ceil(SIGMA*2/RES);
+let KERNEL=makeKernel(SIGMA);
+
+function makeKernel(sigma){
+  const k=[]; let sum=0;
+  RADIUS=Math.ceil(sigma*2/RES);
+  for(let j=-RADIUS;j<=RADIUS;j++){
+    const x=j*RES, w=Math.exp(-(x*x)/(2*sigma*sigma));
+    k.push(w); sum+=w;
+  }
+  return k.map(v=>v/sum);
+}
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+const xToIndex=x=>clamp(Math.round(x/RES),0,COLS-1);
+
+function baseAt(x){ 
+  const ci=xToIndex(x); let base=0;
+  for(let j=-RADIUS;j<=RADIUS;j++){
+    const i=clamp(ci+j,0,COLS-1);
+    base=Math.max(base, heightField[i]+reserveField[i]);
+  }
+  return base;
+}
+function addSmooth(field,x,amount){ 
+  const ci=xToIndex(x);
+  for(let j=-RADIUS;j<=RADIUS;j++){
+    const i=clamp(ci+j,0,COLS-1);
+    field[i]+=amount*KERNEL[j+RADIUS];
+  }
+}
+
+window.onmousemove=e=>{
+  if(!words.length) return;
+  if((++step)%2) return; 
+
+  const span=document.createElement('div');
+  span.className='word';
+  span.textContent=words[idx];
+  span.style.color=randColor();
+
+  const ox=(Math.random()*18-9)|0, oy=(Math.random()*18-9)|0, toolbarH=64;
+  const x0=clamp(e.clientX+ox,8,window.innerWidth-8);
+  const y0=Math.max(e.clientY+oy,toolbarH);
+  span.style.left=x0+'px';
+  span.style.top =y0+'px';
+  document.body.appendChild(span);
+
+  const rect=span.getBoundingClientRect();
+  const h=rect.height;
+
+  const base=baseAt(x0);
+  const targetBottom=base+FLOOR_GAP;
+  const targetY=window.innerHeight-targetBottom-h;
+  const fallDist=Math.max(0, targetY-rect.top);
+  span.style.setProperty('--fall', fallDist+'px');
+
+  const addAmt=h+GUTTER;
+  addSmooth(reserveField, x0, addAmt);
+
+  const delay=700+Math.random()*1200;
+  setTimeout(()=>{
+    span.classList.add('fall');
+    span.addEventListener('animationend', ()=>{
+      addSmooth(reserveField, x0, -addAmt);
+      addSmooth(heightField,  x0,  addAmt);
+
+      span.classList.remove('fall');
+      span.style.transform='none';
+      span.style.top='';
+      span.style.position='fixed';
+      span.style.left=x0+'px';
+      span.style.bottom=targetBottom+'px';
+      span.style.filter='none';
+      span.style.opacity=1;
+    }, {once:true});
+  }, delay);
+
+  idx=(idx+1)%words.length;
+};
+
+resetBtn.onclick=()=>{
+  document.querySelectorAll('.word').forEach(el=>el.remove());
+  COLS=Math.ceil(window.innerWidth/RES);
+  heightField=new Array(COLS).fill(0);
+  reserveField=new Array(COLS).fill(0);
+  idx=0;
+};
+window.addEventListener('resize', ()=>{
+  COLS=Math.ceil(window.innerWidth/RES);
+  heightField=new Array(COLS).fill(0);
+  reserveField=new Array(COLS).fill(0);
+  KERNEL=makeKernel(SIGMA);
+});
+
+setWordsFromInput();
+</script>
+</body>
+</html>
